@@ -1,17 +1,15 @@
 #!/bin/bash
 # Build DocFetcher 1.1.27 for Ubuntu 16.04 arm64 (aarch64).
-# Runs on an arm64 Ubuntu 24.04 runner from a checkout of this repository;
-# produces Portable and Non-Portable bundles with a bundled Zulu 21 arm64 JRE
-# and arm64 SWT 3.126.0.
+# Runs on an arm64 Ubuntu 24.04 runner; produces Portable and Non-Portable
+# bundles with a bundled Zulu 21 arm64 JRE and a patched SWT 4.17 that works
+# with Ubuntu 16.04's GTK 3.18.9 (see build-swt-4.17-gtk318.sh).
 set -euxo pipefail
 
 ROOT="$PWD"
 WORK="$ROOT/.df-work"
 OUT="$ROOT/out"
-DF_COMMIT=1a22d23a029d2368c821ea39c0ddbcf44f91c202  # upstream DocFetcher commit
+DF_COMMIT=1a22d23a029d2368c821ea39c0ddbcf44f91c202
 JRE_URL="https://cdn.azul.com/zulu/bin/zulu21.54.201-ca-jre21.0.13.1-linux_aarch64.tar.gz"
-SWT_URL="https://repo1.maven.org/maven2/org/eclipse/platform/org.eclipse.swt.gtk.linux.aarch64/3.126.0/org.eclipse.swt.gtk.linux.aarch64-3.126.0.jar"
-SWT_SHA256="313db0d13707218ae0802044d624af0f222d73f015cda2403ba5aece22afc5f9"
 
 rm -rf "$WORK" "$OUT"
 mkdir -p "$WORK" "$OUT"
@@ -27,14 +25,18 @@ java -version
 javac -version
 python3 --version
 
-echo "== Use checked-out DocFetcher source =="
+echo "== Fetch DocFetcher source ($DF_COMMIT) =="
 # Ensure the JDK 21 just installed is used instead of the runner's preinstalled JDK.
 [ -x /usr/lib/jvm/java-21-openjdk-arm64/bin/javac ] || {
   echo "ERROR: JDK 21 not found at /usr/lib/jvm/java-21-openjdk-arm64"; ls -la /usr/lib/jvm; exit 1; }
-cd "$ROOT"
-HEAD_SHA="$(git rev-parse HEAD 2>/dev/null || echo unknown)"
+git clone --depth 1 https://git.code.sf.net/p/docfetcher/code "$WORK/df"
+cd "$WORK/df"
+HEAD_SHA="$(git rev-parse HEAD)"
 echo "HEAD=$HEAD_SHA"
-git log -1 --oneline 2>/dev/null || true
+if [ "$HEAD_SHA" != "$DF_COMMIT" ]; then
+  git fetch --depth 1 origin "$DF_COMMIT" && git checkout -q FETCH_HEAD
+fi
+git log -1 --oneline
 DF_VER="$(tr -d '\r\n' < current-version.txt)"
 echo "DocFetcher version: $DF_VER"
 
@@ -44,15 +46,13 @@ mkdir -p "$WORK/jre"
 tar -xzf "$WORK/zulu21-jre.tar.gz" -C "$WORK/jre" --strip-components=1
 "$WORK/jre/bin/java" -version
 
-echo "== Fetch SWT 3.126.0 arm64 =="
-curl -fsSL --retry 3 -o "$WORK/swt-aarch64.jar" "$SWT_URL"
-echo "$SWT_SHA256  $WORK/swt-aarch64.jar" | sha256sum -c -
-# DocFetcher's build.py rejects Eclipse-signed jars; strip signature files.
-zip -q -d "$WORK/swt-aarch64.jar" \
-  'META-INF/ECLIPSE_.SF' 'META-INF/ECLIPSE_.RSA' 'META-INF/ECLIPSE_.DSA' || true
-
-rm -f lib/swt/swt-4.34-gtk-linux-x86_64.jar
-cp "$WORK/swt-aarch64.jar" lib/swt/swt-4.34-gtk-linux-aarch64.jar
+echo "== Build patched SWT 4.17 (aarch64, compatible with GTK 3.18) =="
+bash .github/scripts/build-swt-4.17-gtk318.sh aarch64
+rm -f lib/swt/swt-4.34-gtk-linux-x86_64.jar lib/swt/swt-4.17-gtk-linux-*.jar
+cp "$WORK/swt/swt-patched.jar" lib/swt/swt-4.17-gtk-linux-aarch64.jar
+# Compile the SWT smoke-test class used by the Xvfb test below.
+mkdir -p "$WORK/smoke"
+javac --release 8 -cp "$WORK/swt/swt-patched.jar" -d "$WORK/smoke" .github/scripts/SwtSmoke.java
 # Drop x86-only native libraries (unusable on arm64; avoids bundling them).
 rm -f lib/jnotify/libjnotify.so lib/jxgrabkey/libJXGrabKey32.so lib/jxgrabkey/libJXGrabKey64.so
 
@@ -264,7 +264,7 @@ mkdir -p "$WORK/daemon"
 [ -f "$JAVA_HOME/include/jni.h" ] || sudo apt-get install -y --no-install-recommends openjdk-21-jdk
 if docker run --rm \
      -v "$ROOT":/w -v "$JAVA_HOME/include":/jdk/include:ro \
-     -w /w/src-daemon/linux/src ubuntu:16.04 bash -c '
+     -w /w/.df-work/df/src-daemon/linux/src ubuntu:16.04 bash -c '
   set -e
   sed -i \
     -e "s#http://archive.ubuntu.com/ubuntu/#http://ports.ubuntu.com/ubuntu-ports/#g" \
@@ -324,74 +324,32 @@ for zpath in sorted(glob.glob(os.path.join(out, 'DocFetcher-*.zip'))):
             print('   SWT:', n)
 PYEOF
 
-echo "== Smoke test in Ubuntu 16.04 arm64 container (Xvfb) =="
+echo "== Smoke test in Ubuntu 16.04 arm64 container (Xvfb + xdotool) =="
 SMOKE_DIR="$WORK/app-test"
 rm -rf "$SMOKE_DIR"
 mkdir -p "$SMOKE_DIR"
 unzip -q "$OUT/DocFetcher-${DF_VER}-Linux-64bit-Portable.zip" -d "$SMOKE_DIR"
 APP_REL="DocFetcher-${DF_VER}-Linux-64bit-Portable"
-set +e
-docker run --rm \
-  -v "$SMOKE_DIR/$APP_REL":/app:ro \
-  -v "$WORK":/work:ro \
-  ubuntu:16.04 bash -c '
-    set -x
-    sed -i \
-      -e "s#http://archive.ubuntu.com/ubuntu/#http://ports.ubuntu.com/ubuntu-ports/#g" \
-      -e "s#http://security.ubuntu.com/ubuntu/#http://ports.ubuntu.com/ubuntu-ports/#g" \
-      /etc/apt/sources.list
-    apt-get update -qq
-    apt-get install -y -qq --no-install-recommends \
-      xvfb xauth libgtk-3-0 libgl1-mesa-glx libglu1-mesa libxtst6 libxrender1 \
-      libxi6 libxext6 libxfixes3 libcairo-gobject2 libatk1.0-0 libpango-1.0-0 \
-      libgdk-pixbuf2.0-0 libsm6 libice6 libx11-6 fonts-dejavu-core ca-certificates >/dev/null
-    cp -a /app /tmp/app
-    chmod -R a+rX /tmp/app
-    mkdir -p /tmp/dfhome
-    ls -la /tmp/app
-    ls -la /tmp/app/indexes || true
-    cd /tmp/app
-    chmod +x DocFetcher.sh jre/bin/java docfetcher-daemon-linux 2>/dev/null || true
-    HOME=/tmp/dfhome timeout 30s xvfb-run -a ./DocFetcher.sh > /tmp/df.log 2>&1
-    rc=$?
-    echo "DocFetcher exit code: $rc"
-    echo "----- log -----"
-    cat /tmp/df.log
-    echo "----- end log -----"
-    if [ "$rc" -eq 124 ]; then
-      echo "SMOKE: app stayed alive for 30s"
-      exit 0
-    fi
-    echo "SMOKE: app exited early/crashed (rc=$rc)"
-    exit 1
-  ' 2>&1 | tee "$OUT/SMOKE-TEST.txt"
-SMOKE_RC="${PIPESTATUS[0]}"
-set -e
-echo "smoke_rc=$SMOKE_RC"
-if [ "$SMOKE_RC" -ne 0 ]; then
-  echo "ERROR: Ubuntu 16.04 smoke test failed"
-  exit 1
-fi
-if grep -q "UnsatisfiedLinkError\|Exception in thread" "$OUT/SMOKE-TEST.txt"; then
-  echo "ERROR: runtime exception/UnsatisfiedLinkError found in smoke test log"
-  exit 1
-fi
+bash .github/scripts/smoke-test-16.04.sh "$SMOKE_DIR/$APP_REL" "$WORK" "$OUT/SMOKE-TEST.txt"
 
 cat > "$OUT/BUILD-INFO.txt" <<EOF
 DocFetcher ${DF_VER} - Ubuntu 16.04 arm64 (aarch64)
-Upstream commit: ${DF_COMMIT}
-Repo commit: ${HEAD_SHA}
+Source commit: ${DF_COMMIT}
 Built (UTC): $(date -u +%Y-%m-%dT%H:%M:%SZ)
 Runner: $(uname -a)
 JDK: $(javac -version 2>&1)
 JRE bundled: Zulu 21.0.13.1 (jre21.0.13.1-ca, linux aarch64, glibc >= 2.17, link-time max GLIBC_2.17)
-SWT: org.eclipse.swt.gtk.linux.aarch64 3.126.0 (sha256 ${SWT_SHA256})
+SWT: Eclipse SWT 4.17 (3.115.0, drop swt-4.17-gtk-linux-aarch64.zip), patched for GTK 3.18 and
+ rebuilt against Ubuntu 16.04 GTK 3.18.9 headers; bundled as lib/swt/swt-4.17-gtk-linux-aarch64.jar.
 Patches / arm64 natives:
  - HotkeyHandler: no-op hotkey listener on aarch64 (JXGrabKey has no arm64 native lib)
  - libjnotify.so (0.94, JNotify Linux native) rebuilt for aarch64 in Ubuntu 16.04 container
  - docfetcher-daemon-linux rebuilt for aarch64 in Ubuntu 16.04 container
- - x86 SWT jar removed; arm64 SWT jar installed as swt-4.34-gtk-linux-aarch64.jar
-Smoke test: Portable bundle launched under Xvfb in ubuntu:16.04 arm64 container (GTK 3.18.9);
- stayed alive 30 s, no UnsatisfiedLinkError / uncaught exception.
+ - x86 SWT jar removed; patched arm64 SWT jar installed as swt-4.17-gtk-linux-aarch64.jar
+ - SWT patches: FileDialog/DirectoryDialog fall back to classic gtk_file_chooser_dialog_new
+   + gtk_dialog_run on GTK < 3.20; os.c loads gtk_native_dialog_run/gtk_popover_popdown via dlsym.
+Smoke test: Portable bundle run under Xvfb in ubuntu:16.04 arm64 container (GTK 3.18.9):
+ - SWT menu popup + DirectoryDialog + FileDialog open/cancel, no symbol lookup error
+ - DocFetcher main window receives left/right clicks and typing, stays alive afterwards.
 EOF
 ls -lh "$OUT"
