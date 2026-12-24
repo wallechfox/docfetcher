@@ -44,8 +44,14 @@ docker run --rm \
     cd /tmp/app
 
     echo "----- SWT dialog/menu test (patched SWT 4.17 on GTK 3.18) -----"
-    SWT_JAR=$(ls /tmp/app/lib/swt/swt-4.17-gtk-linux-*.jar | head -1)
+    SWT_JAR=$(ls /tmp/app/lib/swt-4.17-gtk-linux-*.jar 2>/dev/null | head -1)
+    [ -n "$SWT_JAR" ] || SWT_JAR=$(ls /tmp/app/lib/swt/swt-4.17-gtk-linux-*.jar 2>/dev/null | head -1)
     echo "SWT_JAR=$SWT_JAR"
+    if [ -z "$SWT_JAR" ]; then
+      echo "SMOKE: SWT jar not found in bundle"
+      ls -la /tmp/app/lib | head -40
+      exit 1
+    fi
     /tmp/app/jre/bin/java -cp "$SWT_JAR:/work/smoke" SwtSmoke > /tmp/swt.log 2>&1 &
     SWT_PID=$!
     for dlg in SMOKE_DIR_DIALOG SMOKE_FILE_DIALOG; do
