@@ -73,7 +73,7 @@ docker run --rm \
     fi
     apt-get update -qq
     apt-get install -y -qq --no-install-recommends \
-      build-essential pkg-config libgtk-3-dev ca-certificates >/dev/null
+      build-essential pkg-config libgtk-3-dev file ca-certificates >/dev/null
     pkg-config --modversion gtk+-3.0
     export JAVA_HOME=/jdk
     export CFLAGS="-O2 -fPIC"
