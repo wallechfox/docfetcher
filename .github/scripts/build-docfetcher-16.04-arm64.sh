@@ -47,12 +47,12 @@ tar -xzf "$WORK/zulu21-jre.tar.gz" -C "$WORK/jre" --strip-components=1
 "$WORK/jre/bin/java" -version
 
 echo "== Build patched SWT 4.17 (aarch64, compatible with GTK 3.18) =="
-bash .github/scripts/build-swt-4.17-gtk318.sh aarch64
+bash "$ROOT/.github/scripts/build-swt-4.17-gtk318.sh" aarch64
 rm -f lib/swt/swt-4.34-gtk-linux-x86_64.jar lib/swt/swt-4.17-gtk-linux-*.jar
 cp "$WORK/swt/swt-patched.jar" lib/swt/swt-4.17-gtk-linux-aarch64.jar
 # Compile the SWT smoke-test class used by the Xvfb test below.
 mkdir -p "$WORK/smoke"
-javac --release 8 -cp "$WORK/swt/swt-patched.jar" -d "$WORK/smoke" .github/scripts/SwtSmoke.java
+javac --release 8 -cp "$WORK/swt/swt-patched.jar" -d "$WORK/smoke" "$ROOT/.github/scripts/SwtSmoke.java"
 # Drop x86-only native libraries (unusable on arm64; avoids bundling them).
 rm -f lib/jnotify/libjnotify.so lib/jxgrabkey/libJXGrabKey32.so lib/jxgrabkey/libJXGrabKey64.so
 
@@ -330,7 +330,7 @@ rm -rf "$SMOKE_DIR"
 mkdir -p "$SMOKE_DIR"
 unzip -q "$OUT/DocFetcher-${DF_VER}-Linux-64bit-Portable.zip" -d "$SMOKE_DIR"
 APP_REL="DocFetcher-${DF_VER}-Linux-64bit-Portable"
-bash .github/scripts/smoke-test-16.04.sh "$SMOKE_DIR/$APP_REL" "$WORK" "$OUT/SMOKE-TEST.txt"
+bash "$ROOT/.github/scripts/smoke-test-16.04.sh" "$SMOKE_DIR/$APP_REL" "$WORK" "$OUT/SMOKE-TEST.txt"
 
 cat > "$OUT/BUILD-INFO.txt" <<EOF
 DocFetcher ${DF_VER} - Ubuntu 16.04 arm64 (aarch64)

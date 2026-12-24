@@ -9,7 +9,7 @@
 set -euxo pipefail
 
 ARCH="$1"
-ROOT="$PWD"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 WORK="${WORK:-$ROOT/.df-work}"
 
 case "$ARCH" in
